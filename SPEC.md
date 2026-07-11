@@ -1,6 +1,6 @@
 # SPEC.md — B1: Exceptions & Efficiency Suite
 
-**Module:** B1 · **Status:** Draft v0.2 · **Last updated:** 2026-07-11
+**Module:** B1 · **Status:** Draft v0.3 · **Last updated:** 2026-07-11
 
 ## Purpose
 
@@ -105,6 +105,8 @@ Emitted by the generator alongside `ground_truth_faults.csv`, with a subset of r
 | Tolerance / price variance | 14 | 28% | `supplier_invoices` ↔ `purchase_orders` |
 | Duplicate invoice | 12 | 24% | `supplier_invoices` |
 | Orphaned reference | 8 | 16% | `supplier_invoices` / `gl_extract` / `goods_receipts` ↔ `purchase_orders` |
+
+**Orphaned-reference sub-type split** *(generator convention, not mandated by this table — promoted from CLAUDE.md in v0.3, §9)*: of the 8 seeded orphaned-reference faults, `src/generate.py` injects 3 as bad `po_id` (invoice references a PO that doesn't resolve), 3 as "PO with no GRN before invoicing" (§3.2, second bullet), and 2 as GL-side (`gl_extract.source_doc_id` doesn't resolve, §3.2 third bullet — ground-truth grain `gl_entry_id` per §2.3).
 
 ### 2.2 Design rationale *(→ carries into README trade-off notes)*
 
@@ -213,6 +215,7 @@ Owner and clearance status come from `exception_resolutions` (§1.6), joined int
 - Tolerance and duplicate-window thresholds (2% / $20, $1 / 15-day) are first-pass estimates — worth sanity-checking against the actual generated distribution once data exists, and tuning if seeded faults don't cleanly separate from normal noise at these settings
 - Generator anti-collision constraint: normal (unseeded) data must not accidentally satisfy Rule B or Rule C criteria — recurring similar-amount invoices within a 15-day window are common in FMCG, and ordinary price variation could trip Rule B's tolerance test too. The generator either prevents these collisions outright or counts and reports them; without one of the two, measured precision reflects generator luck rather than rule quality
 - Quantity-mismatch is implemented as a defensive three-way-match check but isn't seeded or scored, to hold the fault budget at 50
+- **Single-line-invoice constraint** *(generator convention, promoted from CLAUDE.md in v0.3, §9)*: the current generator (`src/generate.py`) writes every `supplier_invoices` row as its own single-line invoice — `invoice_id` is 1:1 with `invoice_line_id`. The header-total-repeated-per-line behavior (§1.3) is real per this spec but only becomes observable once an invoice has more than one line; none exist in the generated data yet. A future session adding multi-line invoices must re-verify Rule C (§3.4) still matches on the header total, not a line amount, once that assumption no longer holds
 
 ## 7. Open Items for Next Session
 - Confirm final data volume (exact transaction counts per table)
@@ -233,3 +236,11 @@ Owner and clearance status come from `exception_resolutions` (§1.6), joined int
 | 6 | No constraint preventing normal data from accidentally satisfying Rule B/C, which would make precision measure generator luck | Added generator anti-collision requirement: prevent collisions outright, or count and report them | §6 |
 | 7 | Whether the unseeded qty-mismatch check enters any metric was implicit, not stated | Added explicit exclusion from precision/recall, blended or per-rule | §4.4 |
 | 8 | `period_posted` on `supplier_invoices` duplicates `gl_extract.period` and is unused by Rule D as specified | Dropped the field | §1.3 |
+
+---
+
+## 9. Change Log — v0.2 → v0.3
+
+| # | Finding | Edit | Section(s) |
+|---|---|---|---|
+| 1 | Single-line-invoice constraint and the orphaned-reference sub-type split (3/3/2) were generator-only conventions documented in CLAUDE.md, invisible from SPEC.md itself — a reader of the spec alone couldn't reconstruct what the generator actually produces | Promoted both into SPEC.md; CLAUDE.md now points here instead of restating them | §2.1, §6 |
