@@ -1,0 +1,45 @@
+version: 2
+
+models:
+  - name: conformed_purchase_orders
+    description: Business-conformed purchase_orders, one row per PO line.
+    columns:
+      - name: po_line_id
+        tests: [unique, not_null]
+
+  - name: conformed_goods_receipts
+    description: Business-conformed goods_receipts.
+    columns:
+      - name: grn_id
+        tests: [unique, not_null]
+
+  - name: conformed_supplier_invoices
+    description: >
+      Business-conformed supplier_invoices, with invoice_period (SPEC.md
+      §3.5's "accounting period implied by invoice_date") added for Rule D.
+    columns:
+      - name: invoice_line_id
+        tests: [unique, not_null]
+
+  - name: conformed_gl_extract
+    description: >
+      Business-conformed gl_extract, with gl_period aliased from period for
+      unambiguous joins against invoice_period in Rule D.
+    columns:
+      - name: gl_entry_id
+        tests: [unique, not_null]
+
+  - name: conformed_pos_sales
+    description: Business-conformed pos_sales. Not used downstream (SPEC.md §1.5 role note).
+    columns:
+      - name: transaction_id
+        tests: [unique, not_null]
+
+  - name: conformed_exception_resolutions
+    description: >
+      Business-conformed exception_resolutions, with is_open derived from
+      cleared_date. Sole source of owner/clearance status (SPEC.md §1.6,
+      §5.4) -- joined into the mart, never derived there.
+    columns:
+      - name: exception_key
+        tests: [unique, not_null]

@@ -1,0 +1,7 @@
+b1_exceptions:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: '../../output/b1.duckdb'
+      threads: 4

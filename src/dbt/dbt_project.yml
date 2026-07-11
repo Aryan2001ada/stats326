@@ -1,0 +1,31 @@
+name: 'b1_exceptions'
+version: '1.0.0'
+config-version: 2
+
+profile: 'b1_exceptions'
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# Must match REPORT_DATE in src/generate.py -- both are hardcoded, not
+# datetime.now(), so aging buckets stay reproducible on rerun.
+vars:
+  report_date: '2026-07-15'
+
+models:
+  b1_exceptions:
+    staging:
+      +materialized: view
+      +schema: staging
+    conformed:
+      +materialized: view
+      +schema: conformed
+    marts:
+      +materialized: table
+      +schema: marts

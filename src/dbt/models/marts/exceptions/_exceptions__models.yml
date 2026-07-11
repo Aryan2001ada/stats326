@@ -1,0 +1,71 @@
+version: 2
+
+models:
+  - name: rule_a_orphaned_reference
+    description: >
+      Rule A -- Orphaned Reference (SPEC.md §3.2). Three sub-checks
+      unioned: bad po_id, invoiced before any GRN, and GL entries with no
+      matching invoice.
+    columns:
+      - name: record_id
+        tests: [unique, not_null]
+      - name: subtype
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['invoice_bad_po_id', 'invoice_before_grn', 'gl_no_matching_invoice']
+
+  - name: rule_b_tolerance
+    description: "Rule B -- Price Tolerance Breach (SPEC.md §3.3): >2% AND >$20."
+    columns:
+      - name: record_id
+        tests: [unique, not_null]
+
+  - name: rule_c_duplicate
+    description: >
+      Rule C -- Duplicate Invoice (SPEC.md §3.4), keep-first / later-row
+      convention, implemented as an EXISTS semi-join.
+    columns:
+      - name: record_id
+        tests: [unique, not_null]
+
+  - name: rule_d_cutoff
+    description: Rule D -- Cut-off Timing Breach (SPEC.md §3.5).
+    columns:
+      - name: record_id
+        tests: [unique, not_null]
+
+  - name: three_way_match_qty_check
+    description: >
+      Defensive quantity-mismatch check (SPEC.md §3.1, §6) -- not seeded,
+      not scored (SPEC.md §4.4 exclusion), and deliberately not unioned
+      into fct_exceptions so it can never enter the scored population.
+
+  - name: fct_exceptions
+    description: >
+      The exceptions mart: union of Rules A-D, joined to
+      conformed_exception_resolutions for owner/status (SPEC.md §5.4:
+      joined in, never derived), aged per SPEC.md §3.6.
+    columns:
+      - name: record_id
+        tests: [not_null]
+      - name: rule
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['A', 'B', 'C', 'D']
+      - name: fault_type
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['orphaned_reference', 'tolerance_price_variance', 'duplicate_invoice', 'cutoff_timing']
+      - name: status
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['open', 'cleared']
+      - name: aging_bucket
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['0-30', '31-60', '61-90', '90+']

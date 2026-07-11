@@ -1,0 +1,11 @@
+# Python virtualenv (dbt-duckdb + deps) -- not committed, see src/dbt/requirements.txt
+.venv/
+
+# dbt build artifacts -- fully regenerable via `dbt build` / `dbt docs generate`
+src/dbt/target/
+src/dbt/logs/
+src/dbt/dbt_packages/
+src/dbt/.user.yml
+
+# DuckDB warehouse file -- binary, regenerable via `dbt build`, not inspectable in a diff
+output/*.duckdb

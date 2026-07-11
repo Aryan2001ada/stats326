@@ -1,0 +1,19 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Generated CSVs from src/generate.py, read directly from /data via
+      DuckDB's read_csv_auto -- no seeds, no load step.
+    meta:
+      external_location: "../../data/{name}.csv"
+    tables:
+      - name: purchase_orders
+      - name: goods_receipts
+      - name: supplier_invoices
+      - name: gl_extract
+      - name: pos_sales
+      - name: exception_resolutions
+      # ground_truth_faults.csv is intentionally NOT declared as a source.
+      # CLAUDE.md: ground truth is read only by the (not-yet-built) scoring
+      # script -- nothing in staging/conformed/marts may join to it, ever.

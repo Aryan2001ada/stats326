@@ -1,0 +1,93 @@
+version: 2
+
+models:
+  - name: stg_purchase_orders
+    description: Typed, renamed pass-through of raw purchase_orders (SPEC.md §1.1).
+    columns:
+      - name: po_line_id
+        description: PK grain -- one row per PO line.
+        tests: [unique, not_null]
+      - name: po_id
+        tests: [not_null]
+      - name: po_status
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['open', 'closed', 'cancelled']
+
+  - name: stg_goods_receipts
+    description: Typed, renamed pass-through of raw goods_receipts (SPEC.md §1.2).
+    columns:
+      - name: grn_id
+        tests: [unique, not_null]
+      - name: po_line_id
+        description: >
+          Always resolves to a real purchase_orders row. SPEC's orphan
+          sub-type 2 ("invoiced with no GRN") is an *absence* of a GRN row
+          -- never a bad reference sitting inside one -- so this
+          relationship is safe to enforce strictly, unlike
+          stg_supplier_invoices.po_line_id below.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_purchase_orders')
+                field: po_line_id
+
+  - name: stg_supplier_invoices
+    description: Typed, renamed pass-through of raw supplier_invoices (SPEC.md §1.3).
+    columns:
+      - name: invoice_line_id
+        description: PK grain; the ground-truth join key (SPEC.md §2.3).
+        tests: [unique, not_null]
+      - name: invoice_id
+        tests: [not_null]
+      - name: po_id
+        description: >
+          Deliberately NOT relationship-tested here: SPEC's orphaned-
+          reference fault (Rule A, §3.2) is exactly "po_id doesn't
+          resolve," so a strict dbt relationships test on this column
+          would fail on the very rows the detection layer exists to
+          catch. That check belongs to, and lives in,
+          marts/exceptions/rule_a_orphaned_reference.sql.
+
+  - name: stg_gl_extract
+    description: Typed, renamed pass-through of raw gl_extract (SPEC.md §1.4).
+    columns:
+      - name: gl_entry_id
+        tests: [unique, not_null]
+      - name: source_doc_type
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['AP_INVOICE', 'PAYMENT', 'ACCRUAL', 'MANUAL_JE']
+      - name: source_doc_id
+        description: >
+          Relationship-tested only for PAYMENT rows, where a broken
+          reference would be a real data bug. Deliberately NOT tested for
+          AP_INVOICE rows -- that's Rule A's GL-side orphan check (§3.2,
+          third bullet) by design; a strict test here would fail on the
+          2 seeded GL-orphan rows.
+        tests:
+          - relationships:
+              arguments:
+                to: ref('stg_supplier_invoices')
+                field: invoice_id
+              config:
+                where: "source_doc_type = 'PAYMENT'"
+
+  - name: stg_pos_sales
+    description: >
+      Typed, renamed pass-through of raw pos_sales (SPEC.md §1.5). Doesn't
+      feed the three-way match or any exception rule -- see SPEC's role
+      note in §1.5. Staged for completeness/parity with the other five
+      sources, not used downstream in this project.
+    columns:
+      - name: transaction_id
+        tests: [unique, not_null]
+
+  - name: stg_exception_resolutions
+    description: Typed, renamed pass-through of raw exception_resolutions (SPEC.md §1.6).
+    columns:
+      - name: exception_key
+        tests: [unique, not_null]
