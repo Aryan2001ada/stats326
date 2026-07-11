@@ -1,0 +1,51 @@
+record_id,fault_type,subtype,supplier_id,amount,detail
+INV-2026-000919-L01,cutoff_timing,gl_period_minus1,SUP-0001,1999.62,invoice period 2026-06 vs gl period 2026-05
+INV-2026-000920-L01,cutoff_timing,gl_period_plus1,SUP-0020,1138.27,invoice period 2026-05 vs gl period 2026-06
+INV-2026-000921-L01,cutoff_timing,gl_period_minus1,SUP-0016,921.64,invoice period 2026-05 vs gl period 2026-04
+INV-2026-000922-L01,cutoff_timing,gl_period_minus1,SUP-0010,6391.12,invoice period 2026-06 vs gl period 2026-05
+INV-2026-000923-L01,cutoff_timing,gl_period_plus1,SUP-0022,1062.60,invoice period 2026-06 vs gl period 2026-07
+INV-2026-000924-L01,cutoff_timing,gl_period_minus1,SUP-0013,2585.68,invoice period 2026-05 vs gl period 2026-04
+INV-2026-000925-L01,cutoff_timing,gl_period_plus1,SUP-0013,1114.59,invoice period 2026-05 vs gl period 2026-06
+INV-2026-000926-L01,cutoff_timing,gl_period_plus1,SUP-0012,734.16,invoice period 2026-07 vs gl period 2026-08
+INV-2026-000927-L01,cutoff_timing,gl_period_plus1,SUP-0013,637.47,invoice period 2026-05 vs gl period 2026-06
+INV-2026-000928-L01,cutoff_timing,gl_period_plus1,SUP-0018,1532.23,invoice period 2026-04 vs gl period 2026-05
+INV-2026-000929-L01,cutoff_timing,gl_period_minus1,SUP-0012,1015.77,invoice period 2026-05 vs gl period 2026-04
+INV-2026-000930-L01,cutoff_timing,gl_period_minus1,SUP-0005,1981.96,invoice period 2026-04 vs gl period 2026-03
+INV-2026-000931-L01,cutoff_timing,gl_period_minus1,SUP-0011,953.92,invoice period 2026-05 vs gl period 2026-04
+INV-2026-000932-L01,cutoff_timing,gl_period_minus1,SUP-0013,747.10,invoice period 2026-05 vs gl period 2026-04
+INV-2026-000933-L01,cutoff_timing,gl_period_minus1,SUP-0005,1809.96,invoice period 2026-04 vs gl period 2026-03
+INV-2026-000934-L01,cutoff_timing,gl_period_plus1,SUP-0015,452.98,invoice period 2026-06 vs gl period 2026-07
+INV-2026-000935-L01,tolerance_price_variance,unit_price_breach,SUP-0022,20.47,"ordered 4.39 vs invoiced 5.28, qty 23"
+INV-2026-000936-L01,tolerance_price_variance,unit_price_breach,SUP-0017,55.48,"ordered 4.39 vs invoiced 4.20, qty 292"
+INV-2026-000937-L01,tolerance_price_variance,unit_price_breach,SUP-0011,250.21,"ordered 14.33 vs invoiced 13.02, qty 191"
+INV-2026-000938-L01,tolerance_price_variance,unit_price_breach,SUP-0007,102.90,"ordered 8.14 vs invoiced 7.72, qty 245"
+INV-2026-000939-L01,tolerance_price_variance,unit_price_breach,SUP-0011,40.80,"ordered 3.35 vs invoiced 3.65, qty 136"
+INV-2026-000940-L01,tolerance_price_variance,unit_price_breach,SUP-0019,39.60,"ordered 4.77 vs invoiced 5.01, qty 165"
+INV-2026-000941-L01,tolerance_price_variance,unit_price_breach,SUP-0004,45.54,"ordered 16.15 vs invoiced 17.14, qty 46"
+INV-2026-000942-L01,tolerance_price_variance,unit_price_breach,SUP-0018,29.76,"ordered 4.11 vs invoiced 4.42, qty 96"
+INV-2026-000943-L01,tolerance_price_variance,unit_price_breach,SUP-0013,21.07,"ordered 4.37 vs invoiced 4.80, qty 49"
+INV-2026-000944-L01,tolerance_price_variance,unit_price_breach,SUP-0005,82.49,"ordered 7.70 vs invoiced 6.97, qty 113"
+INV-2026-000945-L01,tolerance_price_variance,unit_price_breach,SUP-0015,20.32,"ordered 3.10 vs invoiced 4.37, qty 16"
+INV-2026-000946-L01,tolerance_price_variance,unit_price_breach,SUP-0009,46.50,"ordered 5.72 vs invoiced 5.22, qty 93"
+INV-2026-000947-L01,tolerance_price_variance,unit_price_breach,SUP-0017,22.00,"ordered 15.82 vs invoiced 14.94, qty 25"
+INV-2026-000948-L01,tolerance_price_variance,unit_price_breach,SUP-0020,23.18,"ordered 4.71 vs invoiced 5.09, qty 61"
+INV-2026-000949-L01,orphaned_reference,invoice_bad_po_id,SUP-0016,355.47,invoice po_id PO-2026-999513 does not resolve to any purchase_orders row
+INV-2026-000950-L01,orphaned_reference,invoice_bad_po_id,SUP-0016,296.40,invoice po_id PO-2026-999095 does not resolve to any purchase_orders row
+INV-2026-000951-L01,orphaned_reference,invoice_bad_po_id,SUP-0001,595.41,invoice po_id PO-2026-999210 does not resolve to any purchase_orders row
+INV-2026-000952-L01,orphaned_reference,invoice_before_grn,SUP-0013,933.32,po_line PO-2026-000219-L02 invoiced with no goods_receipts row as of invoice date
+INV-2026-000953-L01,orphaned_reference,invoice_before_grn,SUP-0016,67.55,po_line PO-2026-000254-L03 invoiced with no goods_receipts row as of invoice date
+INV-2026-000954-L01,orphaned_reference,invoice_before_grn,SUP-0025,1455.26,po_line PO-2026-000267-L04 invoiced with no goods_receipts row as of invoice date
+INV-2026-000956-L01,duplicate_invoice,near_duplicate_pair,SUP-0002,1164.17,duplicate of INV-2026-000955 (pair: INV-2026-000955 / INV-2026-000956)
+INV-2026-000958-L01,duplicate_invoice,near_duplicate_pair,SUP-0012,575.05,duplicate of INV-2026-000957 (pair: INV-2026-000957 / INV-2026-000958)
+INV-2026-000960-L01,duplicate_invoice,near_duplicate_pair,SUP-0020,1626.56,duplicate of INV-2026-000959 (pair: INV-2026-000959 / INV-2026-000960)
+INV-2026-000962-L01,duplicate_invoice,near_duplicate_pair,SUP-0008,443.56,duplicate of INV-2026-000961 (pair: INV-2026-000961 / INV-2026-000962)
+INV-2026-000964-L01,duplicate_invoice,near_duplicate_pair,SUP-0005,24.84,duplicate of INV-2026-000963 (pair: INV-2026-000963 / INV-2026-000964)
+INV-2026-000966-L01,duplicate_invoice,near_duplicate_pair,SUP-0023,767.49,duplicate of INV-2026-000965 (pair: INV-2026-000965 / INV-2026-000966)
+INV-2026-000968-L01,duplicate_invoice,near_duplicate_pair,SUP-0002,992.85,duplicate of INV-2026-000967 (pair: INV-2026-000967 / INV-2026-000968)
+INV-2026-000970-L01,duplicate_invoice,near_duplicate_pair,SUP-0011,1012.00,duplicate of INV-2026-000969 (pair: INV-2026-000969 / INV-2026-000970)
+INV-2026-000972-L01,duplicate_invoice,near_duplicate_pair,SUP-0022,566.46,duplicate of INV-2026-000971 (pair: INV-2026-000971 / INV-2026-000972)
+INV-2026-000974-L01,duplicate_invoice,near_duplicate_pair,SUP-0013,28.90,duplicate of INV-2026-000973 (pair: INV-2026-000973 / INV-2026-000974)
+INV-2026-000976-L01,duplicate_invoice,near_duplicate_pair,SUP-0017,928.39,duplicate of INV-2026-000975 (pair: INV-2026-000975 / INV-2026-000976)
+INV-2026-000978-L01,duplicate_invoice,near_duplicate_pair,SUP-0023,145.98,duplicate of INV-2026-000977 (pair: INV-2026-000977 / INV-2026-000978)
+GLE-2026-000979,orphaned_reference,gl_no_matching_invoice,UNKNOWN,2549.14,gl_extract source_doc_id INV-2026-999900 does not resolve to any invoice_id
+GLE-2026-000980,orphaned_reference,gl_no_matching_invoice,UNKNOWN,715.11,gl_extract source_doc_id INV-2026-999901 does not resolve to any invoice_id
