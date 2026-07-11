@@ -219,6 +219,7 @@ class GroundTruthRow:
     record_id: str
     fault_type: str
     subtype: str
+    cls: str  # CSV column is named "class" -- see write_csv's rename param
     supplier_id: str
     amount: float
     detail: str
@@ -268,8 +269,38 @@ for _ in range(N_PO_HEADERS):
 RNG.shuffle(active_line_ids)
 
 # ---------------------------------------------------------------------------
-# 2. Reserve fault pools (SPEC §2.1: 16 / 14 / 12 / 8 = 50)
+# 2. Reserve fault pools (SPEC §2.1: 16 / 14 / 12 / 8 = 50 seeded, plus
+# gate v0.4's 8 boundary controls + 3 blind spots -- SPEC §2.4)
 # ---------------------------------------------------------------------------
+
+
+def pop_matching(predicate, n: int) -> list[str]:
+    """Pull n lines satisfying predicate out of active_line_ids by direct
+    removal. Must run before `pool = iter(active_line_ids)` below -- an
+    iterator over a list breaks if the list is mutated mid-iteration."""
+    picked = []
+    i = 0
+    while i < len(active_line_ids) and len(picked) < n:
+        if predicate(active_line_ids[i]):
+            picked.append(active_line_ids.pop(i))
+        else:
+            i += 1
+    if len(picked) < n:
+        raise ValueError(f"pop_matching: only found {len(picked)}/{n} matching lines")
+    return picked
+
+
+def line_value(line_id: str) -> float:
+    row = po_lookup[line_id]
+    return row["qty_ordered"] * row["unit_price_ordered"]
+
+
+# Rule B blind spot needs a deliberately low-value line so a large %
+# variance still stays under the $20 floor -- Rule B's own documented
+# trade-off (SPEC §3.3). Rule B boundary controls need a mid-range value
+# so both the 1.8%-pct and $18-dollar probes land safely under threshold.
+blind_tolerance_line = pop_matching(lambda l: 20 <= line_value(l) <= 100, 1)[0]
+b_boundary_lines = pop_matching(lambda l: 200 <= line_value(l) <= 800, 2)
 
 pool = iter(active_line_ids)
 
@@ -283,6 +314,11 @@ tolerance_lines = take(14)
 orphan_badpo_lines = take(3)
 orphan_nogrn_lines = take(3)
 duplicate_original_lines = take(12)
+c_boundary_lines = take(2)
+d_boundary_lines = take(2)
+a_boundary_lines = take(2)
+blind_dup_line = take(1)[0]
+blind_wrongpo_target_line = take(1)[0]
 
 remaining_lines = list(pool)
 UNINVOICED_RATE = 0.08
@@ -290,6 +326,7 @@ n_uninvoiced = int(len(remaining_lines) * UNINVOICED_RATE)
 uninvoiced_lines = set(RNG.sample(remaining_lines, k=n_uninvoiced))
 normal_invoiced_lines = [l for l in remaining_lines if l not in uninvoiced_lines]
 
+cutoff_set = set(cutoff_lines)
 tolerance_set = set(tolerance_lines)
 orphan_nogrn_set = set(orphan_nogrn_lines)
 
@@ -405,11 +442,17 @@ def make_gl_entry(invoice: SupplierInvoiceRow, store_id: str, *, cutoff_directio
 
 
 def add_ground_truth(record_id: str, fault_type: str, subtype: str, supplier_id: str,
-                      amount: float, detail: str, anchor_date: date):
+                      amount: float, detail: str, anchor_date: date, cls: str = "seeded"):
     ground_truth.append(GroundTruthRow(
-        record_id=record_id, fault_type=fault_type, subtype=subtype,
+        record_id=record_id, fault_type=fault_type, subtype=subtype, cls=cls,
         supplier_id=supplier_id, amount=money(amount), detail=detail,
     ))
+    if cls != "seeded":
+        # boundary_control / blind_spot: no automated exception was ever
+        # raised for these (a correct rule stays silent on a control; a
+        # blind spot is invisible to the rule by design), so there's
+        # nothing for exception_resolutions to track.
+        return
     cleared_date = None
     if RNG.random() >= 0.35:
         candidate = anchor_date + timedelta(days=RNG.randint(5, 55))
@@ -460,10 +503,12 @@ for line_id in tolerance_lines:
     )
 
 # -- orphaned reference: bad po_id (3) --
+seeded_orphan_badpo_invoice_ids: set[str] = set()
 for line_id in orphan_badpo_lines:
     row = po_lookup[line_id]
     inv, _ = make_invoice(line_id, bad_po=True)
     make_gl_entry(inv, row["store_id"])
+    seeded_orphan_badpo_invoice_ids.add(inv.invoice_line_id)
     add_ground_truth(
         inv.invoice_line_id, "orphaned_reference", "invoice_bad_po_id",
         row["supplier_id"], inv.total_incl_gst,
@@ -501,8 +546,10 @@ for line_id in duplicate_original_lines:
 
 # -- orphaned reference: GL entry with no matching invoice (2) --
 N_GL_ORPHANS = 2
+seeded_gl_orphan_ids: set[str] = set()
 for i in range(N_GL_ORPHANS):
     fake_invoice_id = f"INV-2026-{999900 + i:06d}"
+    seeded_gl_orphan_ids.add(fake_invoice_id)
     d = QUARTER_START + timedelta(days=RNG.randint(10, 75))
     store_id = RNG.choice(STORES)
     amount = money(RNG.uniform(80, 4500))
@@ -518,6 +565,153 @@ for i in range(N_GL_ORPHANS):
         "UNKNOWN", amount, f"gl_extract source_doc_id {fake_invoice_id} does not resolve to any invoice_id",
         d,
     )
+
+# ---------------------------------------------------------------------------
+# 4a. Boundary controls (SPEC §2.4, gate v0.4): seeded just OUTSIDE each
+# rule's threshold, so a correctly-implemented rule stays silent on them.
+# class="boundary_control" -- excluded from the 50-fault count (§2.1) and
+# from exception_resolutions (nothing was ever raised to clear).
+# ---------------------------------------------------------------------------
+
+# -- Rule B (2): pct just under 2%, and dollar just under $20 --
+for i, line_id in enumerate(b_boundary_lines):
+    row = po_lookup[line_id]
+    ordered_price = row["unit_price_ordered"]
+    qty = row["qty_ordered"]
+    sign = RNG.choice([1, -1])
+    if i == 0:
+        pct = 0.018  # under the 2% threshold; line_value cap keeps dollar under $20 too
+        invoiced_price = round(ordered_price * (1 + sign * pct), 2)
+        subtype = "boundary_pct_under_threshold"
+    else:
+        target_dollar = 18.00  # under the $20 threshold; line_value cap pushes pct over 2%
+        invoiced_price = round(ordered_price + sign * (target_dollar / qty), 2)
+        subtype = "boundary_dollar_under_threshold"
+    inv, _ = make_invoice(line_id, price_override=invoiced_price)
+    make_gl_entry(inv, row["store_id"])
+    actual_pct = abs(inv.unit_price_invoiced - ordered_price) / ordered_price
+    actual_dollar = abs(inv.unit_price_invoiced - ordered_price) * qty
+    add_ground_truth(
+        inv.invoice_line_id, "tolerance_price_variance", subtype,
+        row["supplier_id"], actual_dollar,
+        f"boundary control: pct={actual_pct:.4f} dollar={actual_dollar:.2f} -- "
+        f"must NOT trip Rule B (needs both >2% and >$20)",
+        date.fromisoformat(inv.invoice_date), cls="boundary_control",
+    )
+
+# -- Rule C (2): 17 days apart (amount matches), and $1.50 apart (within days) --
+for i, line_id in enumerate(c_boundary_lines):
+    row = po_lookup[line_id]
+    original, _ = make_invoice(line_id)
+    make_gl_entry(original, row["store_id"])
+    orig_date = date.fromisoformat(original.invoice_date)
+    if i == 0:
+        copy_date = orig_date + timedelta(days=17)  # outside the 15-day window
+        copy_price = row["unit_price_ordered"]
+        subtype = "boundary_days_over_threshold"
+    else:
+        copy_date = orig_date + timedelta(days=RNG.randint(1, 10))  # inside the window
+        subtotal_delta = 1.50 / 1.15  # so the final total_incl_gst differs by ~$1.50
+        copy_price = round(row["unit_price_ordered"] + subtotal_delta / row["qty_ordered"], 2)
+        subtype = "boundary_dollar_over_threshold"
+    copy, _ = make_invoice(line_id, price_override=copy_price, invoice_date=copy_date)
+    make_gl_entry(copy, row["store_id"])
+    date_gap = (date.fromisoformat(copy.invoice_date) - orig_date).days
+    dollar_gap = abs(copy.total_incl_gst - original.total_incl_gst)
+    add_ground_truth(
+        copy.invoice_line_id, "duplicate_invoice", subtype,
+        row["supplier_id"], copy.total_incl_gst,
+        f"boundary control vs {original.invoice_id}: {date_gap}d apart, ${dollar_gap:.2f} total diff -- "
+        f"must NOT trip Rule C (needs both <=15d and <=$1)",
+        date.fromisoformat(copy.invoice_date), cls="boundary_control",
+    )
+
+# -- Rule D (2): invoice on the last day of its period, correctly posted
+# in that same period -- the classic cutoff-risk moment, handled right --
+for line_id in d_boundary_lines:
+    row = po_lookup[line_id]
+    boundary_date = last_day_of_month(grn_date_by_line[line_id])
+    inv, _ = make_invoice(line_id, invoice_date=boundary_date)
+    gl = make_gl_entry(inv, row["store_id"])
+    add_ground_truth(
+        inv.invoice_line_id, "cutoff_timing", "boundary_period_end_correctly_posted",
+        row["supplier_id"], inv.total_incl_gst,
+        f"boundary control: invoice on last day of {gl.period}, GL posted {gl.period} too -- "
+        f"must NOT trip Rule D",
+        date.fromisoformat(inv.invoice_date), cls="boundary_control",
+    )
+
+# -- Rule A (2): GRN and invoice dated the same day --
+for line_id in a_boundary_lines:
+    row = po_lookup[line_id]
+    grn_date = grn_date_by_line[line_id]
+    inv, _ = make_invoice(line_id, invoice_date=grn_date)
+    make_gl_entry(inv, row["store_id"])
+    add_ground_truth(
+        inv.invoice_line_id, "orphaned_reference", "boundary_same_day_grn_and_invoice",
+        row["supplier_id"], inv.total_incl_gst,
+        f"boundary control: GRN and invoice both dated {grn_date.isoformat()} -- "
+        f"must NOT trip Rule A ('as of' the invoice date includes same-day)",
+        date.fromisoformat(inv.invoice_date), cls="boundary_control",
+    )
+
+# ---------------------------------------------------------------------------
+# 4b. Blind spots (SPEC §2.4, gate v0.4): genuine anomalies the rules miss
+# BY DESIGN, not by bug. class="blind_spot" -- excluded from §4.2 recall
+# counts and from exception_resolutions (no automated exception was ever
+# raised for these).
+# ---------------------------------------------------------------------------
+
+# -- Rule C blind spot: duplicate invoice 20 days apart, outside the window --
+row = po_lookup[blind_dup_line]
+original, _ = make_invoice(blind_dup_line)
+make_gl_entry(original, row["store_id"])
+copy_date = date.fromisoformat(original.invoice_date) + timedelta(days=20)
+copy, _ = make_invoice(blind_dup_line, price_override=row["unit_price_ordered"], invoice_date=copy_date)
+make_gl_entry(copy, row["store_id"])
+add_ground_truth(
+    copy.invoice_line_id, "duplicate_invoice", "blind_spot_days_over_window",
+    row["supplier_id"], copy.total_incl_gst,
+    f"blind spot: near-duplicate of {original.invoice_id}, 20 days apart -- genuinely a "
+    f"duplicate, but outside Rule C's 15-day window by design",
+    date.fromisoformat(copy.invoice_date), cls="blind_spot",
+)
+
+# -- Rule B blind spot: large pct variance on a low-value line stays under
+# the $20 floor -- the exact trade-off SPEC §3.3 documents --
+row = po_lookup[blind_tolerance_line]
+ordered_price = row["unit_price_ordered"]
+qty = row["qty_ordered"]
+sign = RNG.choice([1, -1])
+pct = 0.15
+invoiced_price = round(ordered_price * (1 + sign * pct), 2)
+inv, _ = make_invoice(blind_tolerance_line, price_override=invoiced_price)
+make_gl_entry(inv, row["store_id"])
+actual_dollar = abs(inv.unit_price_invoiced - ordered_price) * qty
+add_ground_truth(
+    inv.invoice_line_id, "tolerance_price_variance", "blind_spot_low_value_dollar_floor",
+    row["supplier_id"], actual_dollar,
+    f"blind spot: {pct:.0%} price variance on a low-value line (${actual_dollar:.2f} variance) -- "
+    f"genuinely a breach, but under Rule B's $20 floor by design (SPEC.md §3.3 trade-off)",
+    date.fromisoformat(inv.invoice_date), cls="blind_spot",
+)
+
+# -- Rule A blind spot: invoice mis-keyed to a real but WRONG po_line_id --
+row = po_lookup[blind_wrongpo_target_line]
+legit_inv, _ = make_invoice(blind_wrongpo_target_line)  # the line's own legitimate invoice
+make_gl_entry(legit_inv, row["store_id"])
+wrong_supplier = RNG.choice([s for s in SUPPLIERS if s != row["supplier_id"]])
+wrong_inv, _ = make_invoice(blind_wrongpo_target_line)
+wrong_inv.supplier_id = wrong_supplier
+make_gl_entry(wrong_inv, row["store_id"])
+add_ground_truth(
+    wrong_inv.invoice_line_id, "orphaned_reference", "blind_spot_valid_but_wrong_po",
+    wrong_supplier, wrong_inv.total_incl_gst,
+    f"blind spot: {wrong_supplier} invoiced against {row['po_id']}/{blind_wrongpo_target_line}, "
+    f"which belongs to {row['supplier_id']} -- po_id resolves cleanly, so Rule A's "
+    f"existence-only check can't catch a valid-but-wrong reference",
+    date.fromisoformat(wrong_inv.invoice_date), cls="blind_spot",
+)
 
 # -- background GL noise: PAYMENT / ACCRUAL / MANUAL_JE (unseeded, no faults) --
 PAYMENT_RATE = 0.75
@@ -601,15 +795,97 @@ def check_rule_b_collisions() -> int:
 
 
 def known_duplicate_pair_ids() -> set[frozenset]:
+    """The 12 officially-designated seeded pairs only -- boundary-control
+    and blind-spot duplicate rows (class != seeded) use a different detail
+    format and are deliberately NOT excluded here: if one of them ever did
+    satisfy Rule C's condition, that's a real construction bug we want
+    find_rule_c_collisions to surface, not silently wave through."""
     pair_ids: set[frozenset] = set()
     for gt in ground_truth:
-        if gt.fault_type != "duplicate_invoice":
+        if gt.fault_type != "duplicate_invoice" or gt.cls != "seeded":
             continue
         # detail format: "duplicate of {orig} (pair: {orig} / {copy})"
         orig_id = gt.detail.split("duplicate of ")[1].split(" ")[0]
         copy_id = gt.record_id.rsplit("-L", 1)[0]
         pair_ids.add(frozenset({orig_id, copy_id}))
     return pair_ids
+
+
+def check_rule_a_collisions() -> int:
+    """Every invoice/GL row not deliberately seeded as a Rule A orphan
+    (SPEC §3.2) must: resolve po_id/po_line_id to a real PO, have a GRN
+    dated on or before the invoice date, and (for AP_INVOICE gl_extract
+    rows) resolve source_doc_id to a real invoice_id."""
+    grn_dates_by_line: dict[str, list[date]] = {}
+    for g in grn_rows:
+        grn_dates_by_line.setdefault(g.po_line_id, []).append(date.fromisoformat(g.grn_date))
+
+    violations = 0
+    for inv in invoice_rows:
+        if inv.invoice_line_id in seeded_orphan_badpo_invoice_ids:
+            continue
+        po = po_lookup.get(inv.po_line_id)
+        if po is None:
+            violations += 1
+            continue
+        if inv.po_line_id in orphan_nogrn_set:
+            continue  # deliberately seeded: invoiced before/without a GRN
+        invoice_date = date.fromisoformat(inv.invoice_date)
+        dates = grn_dates_by_line.get(inv.po_line_id, [])
+        if not any(d <= invoice_date for d in dates):
+            violations += 1
+
+    real_invoice_ids = {inv.invoice_id for inv in invoice_rows}
+    for gl in gl_rows:
+        if gl.source_doc_type != "AP_INVOICE" or not gl.source_doc_id:
+            continue
+        if gl.source_doc_id in seeded_gl_orphan_ids:
+            continue
+        if gl.source_doc_id not in real_invoice_ids:
+            violations += 1
+    return violations
+
+
+def check_rule_d_collisions() -> int:
+    """Every AP_INVOICE gl_extract row not deliberately seeded as a Rule D
+    cut-off fault must share its invoice's accounting period."""
+    gl_by_invoice_id: dict[str, list[GlExtractRow]] = {}
+    for gl in gl_rows:
+        if gl.source_doc_type == "AP_INVOICE" and gl.source_doc_id:
+            gl_by_invoice_id.setdefault(gl.source_doc_id, []).append(gl)
+
+    violations = 0
+    for inv in invoice_rows:
+        if inv.po_line_id in cutoff_set:
+            continue
+        invoice_period = period_of(date.fromisoformat(inv.invoice_date))
+        for gl in gl_by_invoice_id.get(inv.invoice_id, []):
+            if gl.period != invoice_period:
+                violations += 1
+    return violations
+
+
+def check_qty_equality() -> int:
+    """Every invoice line's qty_invoiced must equal its PO's qty_ordered
+    and, where a GRN exists, the GRN's qty_received -- the quantity-
+    mismatch check (SPEC §3.1) is unseeded, so this must hold with zero
+    exceptions across every row, not just the fault-injected ones."""
+    grn_qty_by_line: dict[str, int] = {}
+    for g in grn_rows:
+        grn_qty_by_line[g.po_line_id] = grn_qty_by_line.get(g.po_line_id, 0) + g.qty_received
+
+    violations = 0
+    for inv in invoice_rows:
+        po = po_lookup.get(inv.po_line_id)
+        if po is None:
+            continue
+        if inv.qty_invoiced != po["qty_ordered"]:
+            violations += 1
+            continue
+        grn_qty = grn_qty_by_line.get(inv.po_line_id)
+        if grn_qty is not None and inv.qty_invoiced != grn_qty:
+            violations += 1
+    return violations
 
 
 def find_rule_c_collisions() -> list[tuple[SupplierInvoiceRow, SupplierInvoiceRow]]:
@@ -675,28 +951,36 @@ for _ in range(5):
         repricing_invoice(target, bump=round(3.00 + RNG.uniform(0, 3), 2))
 rule_c_collisions = len(find_rule_c_collisions())
 rule_b_collisions_after_remediation = check_rule_b_collisions()
+rule_a_collisions = check_rule_a_collisions()
+rule_d_collisions = check_rule_d_collisions()
+qty_equality_violations = check_qty_equality()
 
 # ---------------------------------------------------------------------------
 # 7. Write CSVs
 # ---------------------------------------------------------------------------
 
 
-def write_csv(path: Path, rows: list) -> int:
+def write_csv(path: Path, rows: list, rename: dict[str, str] | None = None) -> int:
     if not rows:
         path.write_text("")
         return 0
-    fieldnames = [f.name for f in fields(rows[0])]
+    rename = rename or {}
+    fieldnames = [rename.get(f.name, f.name) for f in fields(rows[0])]
     with path.open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         for row in rows:
             d = asdict(row)
+            out = {}
             for k, v in d.items():
+                key = rename.get(k, k)
                 if isinstance(v, float):
-                    d[k] = f"{v:.2f}"
+                    out[key] = f"{v:.2f}"
                 elif v is None:
-                    d[k] = ""
-            writer.writerow(d)
+                    out[key] = ""
+                else:
+                    out[key] = v
+            writer.writerow(out)
     return len(rows)
 
 
@@ -710,7 +994,7 @@ counts = {
     "gl_extract.csv": write_csv(DATA_DIR / "gl_extract.csv", gl_rows),
     "pos_sales.csv": write_csv(DATA_DIR / "pos_sales.csv", pos_rows),
     "exception_resolutions.csv": write_csv(DATA_DIR / "exception_resolutions.csv", exception_resolutions),
-    "ground_truth_faults.csv": write_csv(DATA_DIR / "ground_truth_faults.csv", ground_truth),
+    "ground_truth_faults.csv": write_csv(DATA_DIR / "ground_truth_faults.csv", ground_truth, rename={"cls": "class"}),
 }
 
 # ---------------------------------------------------------------------------
@@ -718,8 +1002,11 @@ counts = {
 # ---------------------------------------------------------------------------
 
 fault_counts: dict[str, int] = {}
+class_counts: dict[str, int] = {}
 for gt in ground_truth:
-    fault_counts[gt.fault_type] = fault_counts.get(gt.fault_type, 0) + 1
+    class_counts[gt.cls] = class_counts.get(gt.cls, 0) + 1
+    if gt.cls == "seeded":
+        fault_counts[gt.fault_type] = fault_counts.get(gt.fault_type, 0) + 1
 
 spec_targets = {
     "cutoff_timing": 16,
@@ -750,11 +1037,22 @@ lines.append(f"  {'TOTAL':<28} actual={total_actual:<4} spec={total_target:<4} "
               f"[{'OK' if total_actual == total_target == 50 else 'MISMATCH'}]")
 
 lines.append("")
+lines.append("=== Ground truth classes (SPEC.md §2.4) ===")
+for cls_name in ("seeded", "boundary_control", "blind_spot"):
+    lines.append(f"  {cls_name:<20} {class_counts.get(cls_name, 0)}")
+lines.append(f"  {'TOTAL':<20} {len(ground_truth)}")
+
+lines.append("")
 lines.append("=== Anti-collision checks (SPEC.md §6) ===")
+lines.append(f"  Rule A (orphaned)  accidental collisions among non-seeded rows:  {rule_a_collisions}")
 lines.append(f"  Rule B (tolerance) accidental collisions among non-seeded lines: {rule_b_collisions}")
 lines.append(f"  Rule C (duplicate) accidental collisions before remediation:     {rule_c_collisions_before}")
 lines.append(f"  Rule C (duplicate) accidental collisions after remediation:      {rule_c_collisions}")
 lines.append(f"  Rule B collisions after Rule-C remediation (must stay 0):        {rule_b_collisions_after_remediation}")
+lines.append(f"  Rule D (cut-off)   accidental collisions among non-seeded rows:  {rule_d_collisions}")
+lines.append(f"  Quantity-equality violations (qty_invoiced == ordered == received): {qty_equality_violations}")
+lines.append("  (boundary_control rows above are scanned by these same checks -- a")
+lines.append("   nonzero count would mean one of them accidentally trips its own rule)")
 
 lines.append("")
 lines.append("=== Exception resolutions ===")
@@ -767,5 +1065,6 @@ print(report)
 
 (OUTPUT_DIR / "generation_summary.txt").write_text(report + "\n")
 
-if not all_match or rule_b_collisions or rule_c_collisions or rule_b_collisions_after_remediation:
+if (not all_match or rule_a_collisions or rule_b_collisions or rule_c_collisions
+        or rule_b_collisions_after_remediation or rule_d_collisions or qty_equality_violations):
     raise SystemExit("Generation did not meet spec -- see mismatches above.")

@@ -1,11 +1,11 @@
 === Row counts ===
   purchase_orders.csv            1098
   goods_receipts.csv             1042
-  supplier_invoices.csv           978
-  gl_extract.csv                 1749
+  supplier_invoices.csv           983
+  gl_extract.csv                 1756
   pos_sales.csv                  4500
   exception_resolutions.csv        50
-  ground_truth_faults.csv          50
+  ground_truth_faults.csv          61
 
 === Fault counts by type vs SPEC.md §2.1 ===
   cutoff_timing                actual=16   spec=16   [OK]
@@ -14,11 +14,22 @@
   orphaned_reference           actual=8    spec=8    [OK]
   TOTAL                        actual=50   spec=50   [OK]
 
+=== Ground truth classes (SPEC.md §2.4) ===
+  seeded               50
+  boundary_control     8
+  blind_spot           3
+  TOTAL                61
+
 === Anti-collision checks (SPEC.md §6) ===
+  Rule A (orphaned)  accidental collisions among non-seeded rows:  0
   Rule B (tolerance) accidental collisions among non-seeded lines: 0
   Rule C (duplicate) accidental collisions before remediation:     3
   Rule C (duplicate) accidental collisions after remediation:      0
   Rule B collisions after Rule-C remediation (must stay 0):        0
+  Rule D (cut-off)   accidental collisions among non-seeded rows:  0
+  Quantity-equality violations (qty_invoiced == ordered == received): 0
+  (boundary_control rows above are scanned by these same checks -- a
+   nonzero count would mean one of them accidentally trips its own rule)
 
 === Exception resolutions ===
-  open (cleared_date NULL): 30   cleared: 20   total: 50
+  open (cleared_date NULL): 29   cleared: 21   total: 50

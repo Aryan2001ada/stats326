@@ -1,15 +1,15 @@
 === fct_exceptions summary by fault type ===
   fault_type                  rule  n     dollar_at_risk  open   cleared
-  orphaned_reference          A     8     6967.66         5      3      
-  tolerance_price_variance    B     14    800.32          9      5      
-  duplicate_invoice           C     12    8276.25         7      5      
-  cutoff_timing               D     16    25079.07        9      7      
-  TOTAL                             50    41123.30        
+  orphaned_reference          A     8     9498.30         4      4      
+  tolerance_price_variance    B     14    695.04          11     3      
+  duplicate_invoice           C     12    5927.31         7      5      
+  cutoff_timing               D     16    25297.72        7      9      
+  TOTAL                             50    41418.37        
 
 === aging_bucket distribution (SPEC.md §3.6) ===
   0-30      22
-  31-60     24
-  61-90     4
+  31-60     20
+  61-90     8
 
 === three_way_match_qty_check (defensive, unscored per SPEC.md §4.4) ===
   rows flagged: 0 (excluded from fct_exceptions and from any scoring)

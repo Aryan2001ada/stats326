@@ -35,22 +35,33 @@ thresholds — this file is about *how* we build against that spec, not
 
 Gate 1 locked **generator-emitted resolutions**, not dbt-simulated
 clearance. Per SPEC §1.6 and §5.4: `exception_resolutions.csv` is
-written by `src/generate.py` at data-creation time, in the same pass
-that appends each ground-truth row, with a subset of rows left open
-(`cleared_date` = NULL). It is the *sole* source for `owner` and
-clearance status. The dbt conformed layer joins this table in — it must
-never compute, simulate, or derive owner/status from category, dollar
-amount, or any other signal. If a future session's dbt model appears to
-be deriving clearance instead of joining it, that's a spec violation,
-not a stylistic choice.
-
-**Compliance check (this gate):** `generate.py`'s `add_ground_truth()`
-appends one `ExceptionResolutionRow` per seeded fault at the same call
-site that appends the ground-truth row — `exception_key` matches the
+written by `src/generate.py`'s `add_ground_truth()`, in the same call
+that appends each seeded ground-truth row — `exception_key` matches the
 ground-truth grain (`invoice_line_id`, or `gl_entry_id` for GL-side
-orphans), `owner` is assigned from a fixed reviewer pool, and
-`cleared_date` is left blank for a randomly-chosen subset. This matches
-the locked route. No fix needed.
+orphans), `owner` comes from a fixed reviewer pool, and `cleared_date` is
+left blank for a randomly-chosen subset. It is the *sole* source for
+`owner` and clearance status. The dbt conformed layer joins this table
+in — it must never compute, simulate, or derive owner/status from
+category, dollar amount, or any other signal. If a future session's dbt
+model appears to be deriving clearance instead of joining it, that's a
+spec violation, not a stylistic choice.
+
+### Rule/resolution firewall
+
+The four rule models (`rule_a_orphaned_reference`, `rule_b_tolerance`,
+`rule_c_duplicate`, `rule_d_cutoff`) must never reference
+`exception_resolutions` (staging or conformed), in either direction —
+they implement pure SPEC §3 detection logic and must stay testable in
+isolation, with no way for clearance/ownership data to leak into whether
+a rule fires. Only `fct_exceptions`, the final aggregation step, is
+allowed to join it in, and that join is a **LEFT JOIN** — a flag with no
+matching resolution row must still appear (owner/status coalesced to a
+safe default: `'unassigned'` / `'open'`) rather than being silently
+dropped by an INNER JOIN. This matters most when a rule bug flags
+something nothing has resolved yet: the LEFT JOIN keeps that visible
+instead of hiding it. Verify with `grep -n exception_resolutions
+src/dbt/models/marts/exceptions/*.sql` — the only hit should be in
+`fct_exceptions.sql`.
 
 ## Generator conventions (`src/generate.py`)
 
@@ -73,14 +84,23 @@ the locked route. No fix needed.
   the "ground truth is authoritative, not derived" guarantee actually
   true rather than aspirational.
 - **Anti-collision is enforced, not assumed** (SPEC §6) — after
-  generation, the script re-checks Rule B and Rule C conditions against
-  every *non-seeded* row and asserts zero accidental collisions. The
-  Rule C check is **cross-pair**: it scans every invoice pair per
-  supplier — across fault pools, not just within each of the 12
-  designated pairs — and excludes only the exact known pair (by
-  `invoice_id`), never an entire fault category. If any check ever
-  fails, fix the generator (tighten ranges / perturb), don't loosen the
-  check.
+  generation, the script re-checks all four rules' conditions against
+  every *non-seeded* row and asserts zero accidental collisions:
+  `check_rule_a_collisions` (po_id/po_line_id resolves, GRN exists on or
+  before invoice_date, GL source_doc_id resolves), `check_rule_b_collisions`
+  (tolerance), `find_rule_c_collisions` (duplicate), `check_rule_d_collisions`
+  (cut-off period match), and `check_qty_equality` (qty_invoiced always
+  equals both the PO's qty_ordered and, where a GRN exists, its
+  qty_received — SPEC §3.1's quantity-mismatch check is unseeded, so this
+  must hold everywhere). The Rule C check is **cross-pair**: it scans
+  every invoice pair per supplier — across fault pools, not just within
+  each of the 12 designated pairs — and excludes only the exact known
+  pair (by `invoice_id`), never an entire fault category. Gate v0.4's
+  boundary-control rows (§2.4) fall through these same scans since
+  they're deliberately excluded from every seeded-fault set — a nonzero
+  count anywhere is either a real generator bug or a boundary control
+  that doesn't actually sit outside its threshold, and either way needs
+  a real fix, not a loosened check.
 - **IDs**: `{PREFIX}-2026-{seq:06d}` for headers (`PO-2026-000001`,
   `INV-2026-000001`, `GRN-2026-000001`, `GLE-2026-000001`), with
   `-L{seq:02d}` suffixed for line grain (`INV-2026-000001-L01`).
@@ -100,10 +120,25 @@ the locked route. No fix needed.
   `datetime.now()` — a synthetic dataset must stay byte-identical on
   rerun regardless of when it's regenerated.
 
+## dbt conventions (`src/dbt/`)
+
+- **Explicit-cast staging convention** — every staging model casts every
+  column whose target type isn't unambiguously a string to its
+  SPEC.md-declared type (`cast(... as date)`, `decimal(10,2)`, etc.).
+  Never trust `read_csv_auto`'s type inference just because it happens to
+  match today — two real bugs came from this: `cleared_date` gets
+  auto-inferred as a native `DATE` (so wrapping it in `nullif(col, '')`
+  fails at bind time comparing DATE to a string literal), and
+  `account_code` (e.g. `"2100"`) gets auto-inferred as `BIGINT` even
+  though SPEC.md §1.4 declares it a string. Before trusting inference on
+  a new column, check it: `describe select * from
+  read_csv_auto('../../data/<table>.csv')`.
+- **Rule/resolution firewall** — see "Rule/resolution firewall" above.
+
 ## Verification
 
-Single command, run after any change to `src/generate.py`, before
-committing:
+Two commands. Run the first after any change to `src/generate.py`, the
+second after any change to `src/dbt/`, before committing either:
 
 ```
 python3 src/generate.py && git diff --exit-code data/
@@ -116,6 +151,15 @@ confirming the regenerated CSVs are byte-identical to what's committed.
 Clean exit (`0`) means spec-compliant, anti-collision-clean, and still
 deterministic. Any non-zero exit is a real problem, not a flaky check —
 don't rerun-until-green, diagnose it.
+
+```
+cd src/dbt && export DBT_PROFILES_DIR=. && dbt build
+```
+
+Rebuilds every model and runs every test (generic + singular rule-sanity)
+in one pass. Clean exit means all 18+ models built and all tests passed.
+`dbt build` fails loud on a real SQL/test problem — same rule as above,
+diagnose, don't retry-until-green.
 
 ## Documented simplifications
 
@@ -155,8 +199,9 @@ See SPEC.md §9 for the change log entry that moved them.
   what was verified, what's still open, and what the next session needs
   to know before touching anything. Treat it as the file a cold-start
   session reads first, before SPEC.md or the code.
-- **Run verify after generator edits.** Any change to `src/generate.py`
-  (or a module it imports) isn't done until the Verification command
-  above has been run and passed. No exceptions for "small" changes —
-  determinism and anti-collision failures are exactly the kind of thing
-  that look small and aren't.
+- **Run verify after generator or dbt edits.** Any change to
+  `src/generate.py` isn't done until the generator verify command has
+  been run and passed; any change under `src/dbt/` isn't done until
+  `dbt build` has been run and passed. No exceptions for "small"
+  changes — determinism, anti-collision, and rule-sanity failures are
+  exactly the kind of thing that look small and aren't.

@@ -1,6 +1,6 @@
 # SPEC.md — B1: Exceptions & Efficiency Suite
 
-**Module:** B1 · **Status:** Draft v0.3 · **Last updated:** 2026-07-11
+**Module:** B1 · **Status:** Draft v0.4 · **Last updated:** 2026-07-11
 
 ## Purpose
 
@@ -15,7 +15,7 @@ Six source tables. `purchase_orders` and `goods_receipts` are new additions requ
 ### 1.1 `purchase_orders`
 | Field | Type | Notes |
 |---|---|---|
-| po_id | string | `PO-2025-000001` — repeats across a PO's lines, not unique alone |
+| po_id | string | `PO-2026-000001` — repeats across a PO's lines, not unique alone |
 | po_line_id | string PK | one row per PO line; unique grain |
 | po_date | date | |
 | supplier_id | string | `SUP-0001` style — no separate supplier master table in scope |
@@ -123,6 +123,23 @@ Ground truth for all 50 lives in `data/ground_truth_faults.csv` (record id → f
 
 **Grain convention:** `record id` is `invoice_line_id` for every fault type, except GL-side orphaned references (a `gl_extract` row whose `source_doc_id` doesn't resolve, §3.2) — those use `gl_entry_id` instead, since there's no invoice line to anchor to when the break is on the GL side.
 
+### 2.4 Ground-truth classes (gate v0.4)
+
+`ground_truth_faults.csv` carries a `class` column: `seeded` | `boundary_control` | `blind_spot`. Only `class="seeded"` is a fault; the other two exist to prove the rules behave correctly at and beyond their own edges.
+
+- **`seeded`** — the 50 faults in §2.1. This is what §4.2's recall targets count against.
+- **`boundary_control`** — 8 rows, 2 per rule, seeded deliberately *just outside* that rule's threshold, so a correctly-implemented rule stays silent on them. A boundary control is a true negative on purpose, not a fault:
+  - **Rule B** — one invoice at 1.8% price variance (under the 2% threshold), one at $18 dollar variance (under the $20 floor)
+  - **Rule C** — one pair 17 days apart with a matching amount (outside the 15-day window), one pair within the day window but $1.50 apart (outside the $1 window)
+  - **Rule D** — two invoices dated the last day of their accounting period, correctly posted in that same period — the classic cutoff-risk moment, handled right
+  - **Rule A** — two invoices where the GRN and the invoice share the same date — "as of the invoice date" (§3.2) includes same-day
+- **`blind_spot`** — 3 rows, genuine anomalies the rules miss *by design*, not by bug:
+  - a duplicate invoice 20 days apart — genuinely a duplicate, outside Rule C's 15-day window
+  - a 15% price variance on a low-value line, whose dollar variance still lands under Rule B's $20 floor — the exact low-value trade-off §3.3 already documents, made concrete
+  - an invoice mis-keyed to a real but *wrong* `po_line_id` — the reference resolves cleanly, so Rule A's existence-only check (§3.2) can't tell it's the wrong PO
+
+Neither `boundary_control` nor `blind_spot` rows get an `exception_resolutions` row (§1.6): a boundary control was never flagged (nothing to clear), and a blind spot's whole point is that no automated exception was ever raised for it either.
+
 ---
 
 ## 3. Exception Rule Definitions
@@ -173,15 +190,21 @@ This system feeds a human review queue. A queue that's mostly false alarms gets 
 
 *Recall targets are stated as raw counts, not percentages — at these n's (8–16), a % target quantizes to a handful of achievable values (e.g. ≥95% of 12 is only satisfiable at exactly 12/12; 11/12 = 91.7% fails it), so the count is the honest version of the same target. Precision targets stay as percentages since their denominator — total flags raised — isn't fixed in advance.*
 
+*Recall denominators count `class="seeded"` records only (§2.4). The 3 blind spots are, by design, unreachable by any rule, so counting them against recall would make the targets structurally unachievable rather than a meaningful gate — they're reported separately as known limitations (§4.4), not folded into the miss count.*
+
 ### 4.3 Blended headline target
 Weighted by fault-type share: **precision ≈ 88%, recall ≈ 86%**. This is the number for the dashboard KPI card and the README's one validation metric — but the per-category table above is the one worth defending in an interview. The blended figure alone would hide that duplicates and cut-off are deliberately tuned in opposite directions.
 
 ### 4.4 Scoring methodology
-Precision/recall computed per rule against `ground_truth_faults.csv`: precision = TP ÷ (TP + FP) among that rule's flags; recall = TP ÷ (TP + FN) among that fault type's seeded records. Ground truth is never joined into rule logic — only into the scoring script, which lives outside the dbt project (`/src/scoring` or equivalent) to keep the detection layer honest.
+Precision/recall computed per rule against `ground_truth_faults.csv`: precision = TP ÷ (TP + FP) among that rule's flags; recall = TP ÷ (TP + FN) among that fault type's `class="seeded"` records (§2.4) — blind spots are excluded from the recall denominator entirely, not counted as misses. Ground truth is never joined into rule logic — only into the scoring script, which lives outside the dbt project (`/src/scoring` or equivalent) to keep the detection layer honest.
 
 **Duplicate-pair exception (Rule C):** the designated exception from a matched pair (§3.4, the later row) counts as a TP if the pair it belongs to contains a seeded row — not only if the designated row is itself the exact seeded row. This avoids penalizing the rule on the rare case where its later-row heuristic and the generator's injected-row choice don't line up, while still requiring the match to be a real seeded pair rather than a coincidental similarity.
 
 **Exclusion:** the unseeded quantity-mismatch check (§3.1) is excluded from precision/recall entirely — it has no ground-truth target and doesn't enter any rule's metrics, blended or otherwise.
+
+**Controls-falsely-flagged (gate v0.4):** for each rule, the scoring script reports how many of that rule's `class="boundary_control"` rows (§2.4) it incorrectly flagged. A correctly-implemented rule flags zero of them — any nonzero count is a precision problem the blended/per-rule numbers alone wouldn't surface, since a boundary control sits exactly where a rule is most likely to be off-by-one.
+
+**Known-limitations table (gate v0.4):** the scoring script's output includes a table of the 3 `class="blind_spot"` rows (§2.4) — rule, what was missed, and why — so the headline precision/recall figure is never presented without the caveat of what it structurally can't see.
 
 ---
 
@@ -209,18 +232,20 @@ Owner and clearance status come from `exception_resolutions` (§1.6), joined int
 ## 6. Assumptions & Trade-offs *(carry into README)*
 
 - Business context: generic NZ retail/FMCG (POS-driven), not a specific named company
-- Data volume: ~1 quarter of activity, low-thousands of transactions per table — enough for 50 faults to read as a realistic sub-2% error rate, not a toy dataset
+- Data volume: ~1 quarter of activity, low-thousands of transactions per table — enough for 50 faults to read as a realistic sub-2% error rate, not a toy dataset. Exact row counts, this generator run (gate v0.4): `purchase_orders` 1,098 · `goods_receipts` 1,042 · `supplier_invoices` 983 · `gl_extract` 1,756 · `pos_sales` 4,500 · `exception_resolutions` 50 · `ground_truth_faults` 61 (50 `seeded` + 8 `boundary_control` + 3 `blind_spot`, §2.4). Full breakdown printed by the generator and written to `output/generation_summary.txt` on every run.
 - 15% GST throughout, NZD currency
 - Three-way match required adding `purchase_orders` + `goods_receipts`, and clearance tracking required adding `exception_resolutions` — six source schemas total, not the three originally listed, plus `pos_sales` which sits outside the match itself
 - Tolerance and duplicate-window thresholds (2% / $20, $1 / 15-day) are first-pass estimates — worth sanity-checking against the actual generated distribution once data exists, and tuning if seeded faults don't cleanly separate from normal noise at these settings
-- Generator anti-collision constraint: normal (unseeded) data must not accidentally satisfy Rule B or Rule C criteria — recurring similar-amount invoices within a 15-day window are common in FMCG, and ordinary price variation could trip Rule B's tolerance test too. The generator either prevents these collisions outright or counts and reports them; without one of the two, measured precision reflects generator luck rather than rule quality
+- Generator anti-collision constraint: normal (unseeded) data must not accidentally satisfy Rule A, B, C, or D's criteria, and every invoice's `qty_invoiced` must equal both its PO's `qty_ordered` and its GRN's `qty_received` (the unseeded quantity-mismatch check, §3.1) *(scope extended to all four rules + qty-equality in gate v0.4, §10 — originally B/C only)*. Recurring similar-amount invoices within a 15-day window are common in FMCG, ordinary price variation could trip Rule B's tolerance test, and a boundary control (§2.4) deliberately sits closer to a threshold than anything else in the dataset. The generator either prevents these collisions outright or counts and reports them; without that, measured precision reflects generator luck rather than rule quality
 - Quantity-mismatch is implemented as a defensive three-way-match check but isn't seeded or scored, to hold the fault budget at 50
 - **Single-line-invoice constraint** *(generator convention, promoted from CLAUDE.md in v0.3, §9)*: the current generator (`src/generate.py`) writes every `supplier_invoices` row as its own single-line invoice — `invoice_id` is 1:1 with `invoice_line_id`. The header-total-repeated-per-line behavior (§1.3) is real per this spec but only becomes observable once an invoice has more than one line; none exist in the generated data yet. A future session adding multi-line invoices must re-verify Rule C (§3.4) still matches on the header total, not a line amount, once that assumption no longer holds
 
 ## 7. Open Items for Next Session
-- Confirm final data volume (exact transaction counts per table)
-- dbt project layout: staging → conformed → exceptions mart model names
-- DuckDB seed/build approach for injecting the 50 faults into otherwise-clean generated data
+- Scoring script (`/src/scoring` or equivalent): precision/recall per rule against `ground_truth_faults.csv` (`class="seeded"` only for recall, §4.4), plus the controls-falsely-flagged report and known-limitations table added in gate v0.4 (§4.4)
+- Power BI dashboard (§5): not started
+- Multi-line invoices: still not generated (§6's single-line-invoice constraint) — if a future session adds them, re-verify Rule C (§3.4) still matches on the header total, not a line amount
+
+*Closed out as of gate v0.4: dbt project layout and the fault-injection approach were both resolved, differently than originally envisioned here — faults are seeded directly in `src/generate.py`, and the six source tables are read into DuckDB straight off `/data/*.csv` via `read_csv_auto` (no seed/build injection step). Exact row counts now live in §6.*
 
 ---
 
@@ -244,3 +269,17 @@ Owner and clearance status come from `exception_resolutions` (§1.6), joined int
 | # | Finding | Edit | Section(s) |
 |---|---|---|---|
 | 1 | Single-line-invoice constraint and the orphaned-reference sub-type split (3/3/2) were generator-only conventions documented in CLAUDE.md, invisible from SPEC.md itself — a reader of the spec alone couldn't reconstruct what the generator actually produces | Promoted both into SPEC.md; CLAUDE.md now points here instead of restating them | §2.1, §6 |
+
+---
+
+## 10. Change Log — v0.3 → v0.4
+
+| # | Finding | Edit | Section(s) |
+|---|---|---|---|
+| 1 | Ground truth had no way to distinguish a seeded fault from a deliberately-constructed non-fault (a threshold near-miss) or a fault the rules structurally can't see — every row in `ground_truth_faults.csv` looked equally "real," so nothing could verify a rule stays silent where it should, or document where it's known to be blind | Added a `class` column (`seeded` / `boundary_control` / `blind_spot`); seeded 8 boundary controls (2 per rule, just outside each threshold) and 3 blind spots (genuine misses by design); neither new class gets an `exception_resolutions` row | §2.4 (new), §1.6 |
+| 2 | §4.2's recall targets and §4.4's methodology didn't say whether the new blind-spot class counts against recall — left as-is, it would make the recall targets structurally unachievable | Recall denominators scoped to `class="seeded"` only; blind spots explicitly excluded | §4.2, §4.4 |
+| 3 | No mechanism for a boundary control to prove it's actually silent, or for a blind spot to be presented as a stated limitation rather than a silent gap | Added scoring requirements: controls-falsely-flagged count per rule, and a known-limitations table for the 3 blind spots | §4.4 |
+| 4 | Generator anti-collision constraint (§6) only covered Rule B and Rule C — Rule A, Rule D, and the unseeded quantity-mismatch check had no equivalent guarantee | Extended to all four rules plus qty-equality (`qty_invoiced == qty_ordered == qty_received` everywhere) | §6 |
+| 5 | §1.1's `po_id` example used `PO-2025-000001`, inconsistent with the `2026` year used everywhere else in the generated data and in CLAUDE.md's ID convention | Fixed to `PO-2026-000001` | §1.1 |
+| 6 | §7's open items were stale — dbt layout and the fault-injection approach are both done (resolved differently than originally envisioned: faults are seeded directly in `generate.py`, source tables read into DuckDB via `read_csv_auto`, no seed/build step) | Refreshed to the three items actually still open: scoring script, dashboard, multi-line invoices | §7 |
+| 7 | §6 stated data volume only qualitatively ("low-thousands of transactions per table") | Added exact row counts from the current generator run | §6 |

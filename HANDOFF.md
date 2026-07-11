@@ -6,6 +6,94 @@ the top.
 
 ---
 
+## Session: SPEC.md v0.4 gate — ground-truth classes, firewall, extended assertions
+
+**What changed:**
+- `ground_truth_faults.csv` gains a `class` column (`seeded` /
+  `boundary_control` / `blind_spot`, SPEC.md §2.4, new). 50 `seeded` rows
+  unchanged in count/shape. Added 8 `boundary_control` rows (2 per rule,
+  just outside each threshold: Rule B at 1.8% pct / $18 dollar, Rule C at
+  17 days / $1.50, Rule D at period-end correctly-posted, Rule A at
+  same-day GRN+invoice) and 3 `blind_spot` rows (Rule C duplicate 20 days
+  apart, Rule B high-pct-low-value under the $20 floor, Rule A valid-but-
+  wrong `po_line_id`). Neither new class gets an `exception_resolutions`
+  row (`add_ground_truth()` now takes a `cls` param, defaults to
+  `"seeded"`, only emits a resolution row for that default).
+- Generator anti-collision checks extended from B/C only to all four
+  rules plus quantity-equality: `check_rule_a_collisions`,
+  `check_rule_d_collisions`, `check_qty_equality` (SPEC.md §6, CLAUDE.md).
+  Boundary controls fall through these same scans for free (they're
+  excluded from every seeded-fault set, so a nonzero count would mean one
+  of them accidentally trips its own rule).
+- Fixed a latent crash risk: `known_duplicate_pair_ids()` parsed every
+  `fault_type="duplicate_invoice"` row's `detail` string looking for
+  `"duplicate of "` — the new boundary-control/blind-spot duplicate rows
+  use a different detail format and would have thrown `IndexError` the
+  first time one existed. Scoped to `class="seeded"` rows only, which was
+  always the function's actual intent (the 12 designated pairs).
+- dbt firewall made explicit and verified: the four rule models
+  (`rule_a`..`rule_d`) never reference `exception_resolutions` — grep
+  confirms the only hit across `models/marts/exceptions/*.sql` is inside
+  `fct_exceptions.sql`. That join is a **LEFT JOIN** (unchanged type,
+  now documented as deliberate), with `owner`/`status` explicitly
+  `coalesce()`d (`'unassigned'` / `'open'`) instead of relying on
+  implicit NULL-propagation through the status `CASE`, so a rule that
+  ever flags something with no resolution row stays visible rather than
+  vanishing behind an INNER JOIN or a silent NULL.
+- CLAUDE.md: trimmed the dated "Compliance check (this gate)" paragraph
+  from the v0.3 entry into a normal timeless statement; added the
+  "Rule/resolution firewall" subsection; added a `## dbt conventions`
+  section (explicit-cast staging convention, with the two read_csv_auto
+  bugs from last session as the worked examples); extended
+  "Verification" to two commands (generator, dbt build).
+- SPEC.md → v0.4: new §2.4 (ground-truth classes), §4.2/§4.4 updated
+  (recall counts `class="seeded"` only; scoring must report controls-
+  falsely-flagged per rule and a known-limitations table for the 3 blind
+  spots), §6 extended (anti-collision scope, exact row counts for this
+  run), §7 refreshed (dbt/injection items closed out, three real open
+  items left), §1.1 typo fix (`PO-2025-...` → `PO-2026-...`), new §10
+  change log.
+
+**What was verified:**
+- `python3 src/generate.py`: exit 0, all checks (fault counts, classes,
+  Rules A/B/C/D anti-collision, qty-equality) report 0/clean on the
+  first attempt — no iteration needed.
+- Determinism re-confirmed the hard way: an early `wc -l` vs. the
+  generator's own row-count print appeared to disagree by exactly 1 per
+  file, which looked like a first-run-vs-rerun non-determinism bug. It
+  wasn't — `wc -l` counts the CSV header line, the generator's own count
+  is data rows only; 4 independent fresh-process reruns were byte-
+  identical. Worth remembering before chasing a phantom bug like this
+  again.
+- `git diff data/` after regenerating is large (touches nearly every
+  file) — expected, not a regression: reserving 11 more lines for
+  boundary controls/blind spots shifts the shared RNG stream's downstream
+  allocation of which specific lines land in which pool (every count
+  stays exactly the same: 16/14/12/8/50). Confirmed via the anti-
+  collision checks and dbt build, not just by eyeballing the diff.
+- `dbt build`: `PASS=68 WARN=0 ERROR=0`, first attempt.
+- Directly queried `fct_exceptions`: still exactly 50 rows, still exactly
+  8/14/12/16 by rule — confirms none of the 8 boundary controls leaked
+  into the detection layer's output.
+- `dbt docs generate` and `print_exceptions_summary.py` both re-ran
+  clean.
+
+**What's still open (SPEC.md §7, unchanged in substance):**
+- Scoring script (`/src/scoring`) — now has more to do than before:
+  precision/recall against `class="seeded"` only, plus the two new
+  gate-v0.4 requirements (controls-falsely-flagged per rule,
+  known-limitations table for the 3 blind spots). Still the only place
+  ground truth may be read.
+- Power BI dashboard (SPEC.md §5) — not started.
+- Multi-line invoices — still not generated; unchanged caveat from last
+  session (Rule C's header-total handling needs re-verification if this
+  changes).
+
+**Not done, by explicit instruction:** the scoring script itself. This
+gate stops before it.
+
+---
+
 ## Session: dbt-duckdb detection layer (staging → conformed → exceptions mart)
 
 **What changed:**

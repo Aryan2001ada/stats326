@@ -1,5 +1,6 @@
 # Python virtualenv (dbt-duckdb + deps) -- not committed, see src/dbt/requirements.txt
 .venv/
+__pycache__/
 
 # dbt build artifacts -- fully regenerable via `dbt build` / `dbt docs generate`
 src/dbt/target/
